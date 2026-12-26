@@ -52,6 +52,10 @@ fn init_tracing() {
 /// file and shown in a message box.
 pub fn run_with_diagnostics() -> ! {
     install_panic_hook();
+    // The window needs OpenGL 2.0+. Where the installer dropped a software
+    // OpenGL build beside the exe, load it first so the graphics driver is out
+    // of the picture entirely.
+    let software_gl_loaded = rbu_win32::diagnostics::preload_bundled_opengl();
     let version = env!("CARGO_PKG_VERSION");
     let when = time::OffsetDateTime::now_utc();
     let first = run();
@@ -66,6 +70,7 @@ pub fn run_with_diagnostics() -> ! {
     report.push_str(&format!("RBU {version} - the window could not start\n"));
     report.push_str(&format!("when: {when}\n"));
     report.push_str(&format!("{}\n", rbu_win32::diagnostics::system_summary()));
+    report.push_str(&format!("software OpenGL preloaded: {software_gl_loaded}\n"));
     report.push_str(&format!("first attempt: {first_error}\n"));
 
     let mut second_error = None;

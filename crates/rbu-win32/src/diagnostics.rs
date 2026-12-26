@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use windows::core::PCWSTR;
-use windows::Win32::System::LibraryLoader::SetDllDirectoryW;
+use windows::Win32::System::LibraryLoader::{LoadLibraryW, SetDllDirectoryW};
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
 };
@@ -24,7 +24,15 @@ pub fn local_root() -> Option<PathBuf> {
 /// The folder holding the bundled software OpenGL build, next to the exe.
 pub fn software_gl_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join("sw"))
+    let beside = exe.parent()?.to_path_buf();
+    if beside.join("opengl32.dll").is_file() {
+        return Some(beside);
+    }
+    let nested = beside.join("sw");
+    if nested.join("opengl32.dll").is_file() {
+        return Some(nested);
+    }
+    Some(beside)
 }
 
 /// Whether a bundled software OpenGL build is installed.
@@ -63,6 +71,25 @@ pub fn show_error_box(title: &str, body: &str) {
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
         );
     }
+}
+
+/// Load the bundled OpenGL build by its full path.
+///
+/// Windows registers a loaded module under its base name, so anything that asks
+/// for `opengl32.dll` afterwards - the window layer included - gets this one
+/// instead of the system copy in System32. That is what makes the software
+/// renderer win regardless of the DLL search order.
+pub fn preload_bundled_opengl() -> bool {
+    let Some(dir) = software_gl_dir() else {
+        return false;
+    };
+    let dll = dir.join("opengl32.dll");
+    if !dll.is_file() {
+        return false;
+    }
+    let path = wide(&dll.to_string_lossy());
+    // SAFETY: the buffer is null terminated and lives for the call.
+    unsafe { LoadLibraryW(PCWSTR(path.as_ptr())).is_ok() }
 }
 
 /// Make the loader prefer the bundled software OpenGL build next to the exe.
