@@ -138,9 +138,12 @@ fn image_from_icon(icon: &OwnedIcon) -> Result<IconImage, Win32Error> {
     let mut info = ICONINFO::default();
     // SAFETY: `icon` is a live HICON and `info` is a valid out pointer.
     unsafe { GetIconInfo(icon.0, &mut info) }?;
-    let color = OwnedBitmap(info.hbmColor);
-    let mask = OwnedBitmap(info.hbmMask);
-    if info.hbmColor.is_invalid() {
+    // Copy out of the packed struct before borrowing (see elevation.rs).
+    let color_handle = info.hbmColor;
+    let mask_handle = info.hbmMask;
+    let color = OwnedBitmap(color_handle);
+    let mask = OwnedBitmap(mask_handle);
+    if color_handle.is_invalid() {
         return Err(Win32Error::Message(
             "monochrome icons are not supported".into(),
         ));

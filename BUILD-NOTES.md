@@ -20,3 +20,11 @@ Floor of the binaries themselves (from their PE import tables): `bcryptprimitive
 `combase.dll`, `api-ms-win-core-synch-l1-2-0.dll` and `api-ms-win-core-winrt-l1-1-0.dll`
 are all Windows 8 or later, so the exe cannot load on Windows 7. Windows 8 and newer
 will load it; upstream only tests Windows 10 and 11.
+
+## 32-bit build
+
+Two upstream lines take a reference to a field of a `windows` struct that is
+1-byte aligned on 32-bit targets, which rustc rejects with E0793
+(`crates/rbu-win32/src/elevation.rs`, `crates/rbu-win32/src/icon.rs`). Both now
+copy the field into a local first. Behaviour is identical; it only makes the
+i686 build compile.

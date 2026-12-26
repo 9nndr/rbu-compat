@@ -119,12 +119,15 @@ fn run_as(program: &Path, args: &[String]) -> Result<OwnedHandle, ElevationError
         return Err(ElevationError::Failed(error.message()));
     }
 
-    if info.hProcess.is_invalid() {
+    // Copy out of the packed struct before borrowing: on 32-bit targets
+    // SHELLEXECUTEINFOW is 1-byte aligned and a field reference is unaligned.
+    let process = info.hProcess;
+    if process.is_invalid() {
         return Err(ElevationError::Failed(
             "ShellExecuteExW returned no process handle".to_string(),
         ));
     }
-    Ok(OwnedHandle(info.hProcess))
+    Ok(OwnedHandle(process))
 }
 
 struct OwnedHandle(HANDLE);
