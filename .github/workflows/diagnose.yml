@@ -1,0 +1,58 @@
+name: Diagnose GUI startup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    steps:
+      - name: Runner OS
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          [Environment]::OSVersion.VersionString
+      - name: Install this build silently
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/9nndr/rbu-compat/releases/download/v0.7.0/rbu-0.7.0-x86_64-setup.exe' -OutFile out\compat-setup.exe
+          $p = Start-Process -FilePath out\compat-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          "PROOF: installer exit code $($p.ExitCode)"
+          "PROOF: installed: $(Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\RBU\rbu-gui.exe'))"
+      - name: Upstream build for comparison
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://github.com/5wi5wi/RBU-Rust-Bulk-Uninstaller/releases/download/v0.7.0/rbu-0.7.0-x86_64-pc-windows-msvc.zip' -OutFile out\upstream.zip
+          Expand-Archive -Path out\upstream.zip -DestinationPath out\upstream -Force
+          Get-ChildItem out\upstream | Select-Object Name,Length | Format-Table | Out-String
+      - name: Run both GUIs and capture the error
+        shell: pwsh
+        run: |
+          function Try-Gui($label, $exe) {
+            if (-not (Test-Path $exe)) { "PROOF: $label missing at $exe"; return }
+            $err = "out\$label-stderr.txt"; $outf = "out\$label-stdout.txt"
+            $env:RUST_LOG = 'info'
+            $p = Start-Process -FilePath $exe -PassThru -RedirectStandardError $err -RedirectStandardOutput $outf
+            $exited = $p.WaitForExit(25000)
+            if (-not $exited) { "PROOF: $label still running after 25s (window up)"; Stop-Process -Id $p.Id -Force; return }
+            "PROOF: $label exited with $($p.ExitCode)"
+            if (Test-Path $err) { "PROOF: $label stderr:"; Get-Content $err | Select-Object -First 15 | ForEach-Object { "   $_" } }
+            if (Test-Path $outf) { "PROOF: $label stdout:"; Get-Content $outf | Select-Object -First 15 | ForEach-Object { "   $_" } }
+          }
+          Try-Gui 'compat' (Join-Path $env:LOCALAPPDATA 'Programs\RBU\rbu-gui.exe')
+          Try-Gui 'upstream' (Resolve-Path 'out\upstream\rbu-gui.exe').Path
+      - name: CLI check
+        shell: pwsh
+        run: |
+          $cli = Join-Path $env:LOCALAPPDATA 'Programs\RBU\rbu.exe'
+          & $cli --version
+          & $cli list --help | Select-Object -First 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnose
+          path: out/*.txt
