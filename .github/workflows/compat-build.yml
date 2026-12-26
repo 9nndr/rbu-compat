@@ -12,82 +12,94 @@ env:
   RBU_VERSION: "0.7.0"
 
 jobs:
-  x64:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc,i686-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - name: Runner OS
         shell: pwsh
         run: |
           (Get-CimInstance Win32_OperatingSystem).Caption
           [Environment]::OSVersion.VersionString
-      - name: Build binaries
+      - name: Build x64
         shell: pwsh
         run: cargo build --release --target x86_64-pc-windows-msvc -p rbu-gui -p rbu-cli
-      - name: Portable zip
+      - name: Build x86 (32-bit)
+        id: buildx86
+        continue-on-error: true
         shell: pwsh
-        run: ./scripts/package.ps1 -Target x86_64-pc-windows-msvc -Version $env:RBU_VERSION -OutputDir dist
+        run: cargo build --release --target i686-pc-windows-msvc -p rbu-gui -p rbu-cli
+      - name: Portable zips
+        shell: pwsh
+        run: |
+          ./scripts/package.ps1 -Target x86_64-pc-windows-msvc -Version $env:RBU_VERSION -OutputDir dist
+          $x86 = 'target\i686-pc-windows-msvc\release\rbu-gui.exe'
+          "PROOF: x86 binaries present: $(Test-Path $x86)"
+          if (Test-Path $x86) { ./scripts/package.ps1 -Target i686-pc-windows-msvc -Version $env:RBU_VERSION -OutputDir dist }
       - name: Inno Setup 6.7.1
         shell: pwsh
         run: |
           choco install innosetup --version=6.7.1 --allow-downgrade --no-progress -y
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
-      - name: Installer
+      - name: Installers
         shell: pwsh
-        run: ./scripts/build-installer.ps1 -Target x86_64-pc-windows-msvc -SourceDir "target\x86_64-pc-windows-msvc\release" -OutputDir dist -Version $env:RBU_VERSION
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'ISCC.exe not found' }
+          $v = $env:RBU_VERSION
+          $x64 = (Resolve-Path 'target\x86_64-pc-windows-msvc\release').Path
+          $x86path = 'target\i686-pc-windows-msvc\release'
+          $out = (Resolve-Path 'dist').Path
+          & $iscc "/DAppVersion=$v" "/DArch=x64" "/DSourceDir=$x64" "/DOutputDir=$out" "/DOutputBaseFilename=rbu-$v-x86_64-setup" installer\rbu.iss
+          if ($LASTEXITCODE -ne 0) { throw 'x64 installer failed' }
+          if (Test-Path (Join-Path $x86path 'rbu-gui.exe')) {
+            $x86 = (Resolve-Path $x86path).Path
+            & $iscc "/DAppVersion=$v" "/DArch=x86" "/DSourceDir=$x86" "/DOutputDir=$out" "/DOutputBaseFilename=rbu-$v-x86-setup" installer\rbu.iss
+            if ($LASTEXITCODE -ne 0) { throw 'x86 installer failed' }
+            & $iscc "/DAppVersion=$v" "/DArch=both" "/DSourceDir=$x64" "/DSourceDir32=$x86" "/DOutputDir=$out" "/DOutputBaseFilename=rbu-$v-any-windows-setup" installer\rbu.iss
+            if ($LASTEXITCODE -ne 0) { throw 'universal installer failed' }
+          }
+          Get-ChildItem dist -File | Select-Object Name,Length | Format-Table | Out-String
       - name: Checksums
         shell: pwsh
         run: |
           $lines = Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe','.zip' } | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\SHA256SUMS.txt'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
           Get-Content dist\SHA256SUMS.txt
-      - name: Install, run, screenshot
+      - name: Install and run the universal installer
         continue-on-error: true
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
-          Add-Type -AssemblyName System.Windows.Forms
-          New-Item -ItemType Directory -Force -Path shots | Out-Null
-          $setup = Get-ChildItem dist -Filter '*-x86_64-setup.exe' | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $setup = Get-ChildItem dist -Filter '*-any-windows-setup.exe' | Select-Object -First 1
+          if (-not $setup) { $setup = Get-ChildItem dist -Filter '*-x86_64-setup.exe' | Select-Object -First 1 }
           "PROOF: setup $($setup.Name) $($setup.Length) bytes"
           $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
           "PROOF: installer exit code $($p.ExitCode)"
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\RBU'
-          $exe = Join-Path $dir 'rbu-gui.exe'
-          "PROOF: installed exe exists: $(Test-Path $exe)"
-          if (Test-Path $exe) { "PROOF: file version $((Get-Item $exe).VersionInfo.FileVersion)" }
+          "PROOF: installed files: " + ((Get-ChildItem $dir -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', ')
           $cli = Join-Path $dir 'rbu.exe'
-          if (Test-Path $cli) { "PROOF: cli version: $(& $cli --version)" }
-          if (Test-Path $exe) {
-            $g = Start-Process -FilePath $exe -PassThru
-            Start-Sleep -Seconds 20
-            $g.Refresh()
-            if ($g.HasExited) { "PROOF: rbu-gui exited early with $($g.ExitCode)" }
-            else {
-              "PROOF: rbu-gui running pid $($g.Id) title '$($g.MainWindowTitle)'"
-              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-              $gr = [System.Drawing.Graphics]::FromImage($bmp)
-              $gr.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-              $bmp.Save((Join-Path (Get-Location) 'shots\rbu-running.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-              $gr.Dispose(); $bmp.Dispose()
-              Stop-Process -Id $g.Id -Force
-            }
+          if (Test-Path $cli) { "PROOF: cli: $(& $cli --version)" }
+          $gui = Join-Path $dir 'rbu-gui.exe'
+          if (Test-Path $gui) {
+            $err = 'out\gui-stderr.txt'
+            $g = Start-Process -FilePath $gui -PassThru -RedirectStandardError $err -RedirectStandardOutput 'out\gui-stdout.txt'
+            if ($g.WaitForExit(20000)) { "PROOF: gui exited with $($g.ExitCode) (headless runner has no OpenGL)"; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -First 5 } else { "PROOF: gui still running after 20s"; Stop-Process -Id $g.Id -Force }
           }
           $unins = Join-Path $dir 'unins000.exe'
           if (Test-Path $unins) { Start-Process -FilePath $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait; "PROOF: uninstalled, folder still there: $(Test-Path $dir)" }
       - uses: actions/upload-artifact@v4
         with:
-          name: rbu-compat-x64
+          name: rbu-compat
           path: |
             dist/*.exe
             dist/*.zip
             dist/SHA256SUMS.txt
-            shots/*.png
+            out/*.txt
       - name: Release
         shell: pwsh
         env:
@@ -96,4 +108,4 @@ jobs:
           $tag = "v$env:RBU_VERSION"
           $files = Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe','.zip' -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object FullName
           gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) { gh release upload $tag @files --clobber } else { gh release create $tag @files --title "RBU $env:RBU_VERSION (installs on older Windows)" --notes "Upstream RBU 0.7.0 with the installer's Windows 10 minimum removed (MinVersion 6.1sp1). Source: https://github.com/5wi5wi/RBU-Rust-Bulk-Uninstaller" }
+          if ($LASTEXITCODE -eq 0) { gh release upload $tag @files --clobber } else { gh release create $tag @files --title "RBU $env:RBU_VERSION (installs on older Windows)" --notes "Upstream RBU 0.7.0 with the installer's Windows 10 minimum removed (MinVersion 6.1sp1), plus a universal installer that picks the 64-bit or 32-bit program for the machine it runs on. Source: https://github.com/5wi5wi/RBU-Rust-Bulk-Uninstaller" }

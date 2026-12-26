@@ -20,6 +20,9 @@
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "rbu-setup"
 #endif
+#ifndef SourceDir32
+  #define SourceDir32 SourceDir
+#endif
 
 [Setup]
 AppId={{7E2A9C4B-3F6D-4A18-9B57-2D8E6F1C0A93}
@@ -50,14 +53,23 @@ ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
 #elif Arch == "x86"
 ArchitecturesAllowed=x86compatible
+#elif Arch == "both"
+ArchitecturesAllowed=x86compatible
 #else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 #endif
 
 [Files]
+#if Arch == "both"
+Source: "{#SourceDir}\rbu-gui.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: IsWin64
+Source: "{#SourceDir}\rbu.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: IsWin64
+Source: "{#SourceDir32}\rbu-gui.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not IsWin64
+Source: "{#SourceDir32}\rbu.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not IsWin64
+#else
 Source: "{#SourceDir}\rbu-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\rbu.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
