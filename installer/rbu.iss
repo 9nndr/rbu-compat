@@ -74,7 +74,7 @@ Source: "{#SourceDir}\rbu-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\rbu.exe"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 #if SwDir != ""
-Source: "{#SwDir}\*"; DestDir: "{app}\sw"; Flags: ignoreversion
+Source: "{#SwDir}\*"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion

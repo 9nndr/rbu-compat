@@ -109,7 +109,7 @@ jobs:
               Start-Sleep -Seconds 2
               $g.Refresh()
               if ($g.HasExited) { break }
-              if ($g.MainWindowHandle -ne 0) { $up = $true; break }
+              if ($g.MainWindowTitle -like '*Rust Bulk Uninstaller*') { $up = $true; break }
             }
             if ($up) {
               Start-Sleep -Seconds 5
