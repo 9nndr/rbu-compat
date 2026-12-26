@@ -11,6 +11,7 @@ pub mod appx_remover;
 pub mod browser;
 mod com;
 pub mod elevation;
+pub mod diagnostics;
 pub mod error;
 pub mod file_dialog;
 pub mod http;

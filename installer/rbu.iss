@@ -23,6 +23,9 @@
 #ifndef SourceDir32
   #define SourceDir32 SourceDir
 #endif
+#ifndef SwDir
+  #define SwDir ""
+#endif
 
 [Setup]
 AppId={{7E2A9C4B-3F6D-4A18-9B57-2D8E6F1C0A93}
@@ -69,6 +72,9 @@ Source: "{#SourceDir32}\rbu.exe"; DestDir: "{app}"; Flags: ignoreversion; Check:
 #else
 Source: "{#SourceDir}\rbu-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\rbu.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+#if SwDir != ""
+Source: "{#SwDir}\*"; DestDir: "{app}\sw"; Flags: ignoreversion
 #endif
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion

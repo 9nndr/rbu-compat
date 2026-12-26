@@ -44,6 +44,81 @@ fn init_tracing() {
         .try_init();
 }
 
+/// Run the GUI, and if it cannot start, say why instead of vanishing.
+///
+/// The window needs an OpenGL context. On a machine whose driver offers only an
+/// old OpenGL version the first attempt fails; the bundled software OpenGL build
+/// next to the exe is tried before giving up, and the reason is written to a log
+/// file and shown in a message box.
+pub fn run_with_diagnostics() -> ! {
+    install_panic_hook();
+    let version = env!("CARGO_PKG_VERSION");
+    let when = time::OffsetDateTime::now_utc();
+    let first = run();
+    if first.is_ok() {
+        std::process::exit(0);
+    }
+    let first_error = match &first {
+        Ok(()) => String::new(),
+        Err(error) => error.to_string(),
+    };
+    let mut report = String::new();
+    report.push_str(&format!("RBU {version} - the window could not start\n"));
+    report.push_str(&format!("when: {when}\n"));
+    report.push_str(&format!("{}\n", rbu_win32::diagnostics::system_summary()));
+    report.push_str(&format!("first attempt: {first_error}\n"));
+
+    let mut second_error = None;
+    if rbu_win32::diagnostics::use_software_opengl() {
+        report.push_str("second attempt: bundled software OpenGL\n");
+        match run() {
+            Ok(()) => std::process::exit(0),
+            Err(error) => {
+                report.push_str(&format!("second attempt error: {error}\n"));
+                second_error = Some(error.to_string());
+            }
+        }
+    } else {
+        report.push_str("second attempt: no bundled software OpenGL next to the exe\n");
+    }
+
+    let paths = rbu_win32::diagnostics::write_failure_log(&report);
+    let log_path = paths
+        .first()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "%TEMP%\\rbu-gui-error.log".to_string());
+    let detail = second_error.unwrap_or(first_error);
+    rbu_win32::diagnostics::show_error_box(
+        "RBU",
+        &format!(
+            "تعذّر فتح واجهة RBU على هذا الجهاز.\n\nالسبب:\n{detail}\n\nنسخة الأوامر السطرية تعمل: rbu.exe --help\n\nتم حفظ التفاصيل في:\n{log_path}"
+        ),
+    );
+    std::process::exit(1);
+}
+
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let report = format!(
+            "RBU {} - panic\nwhen: {}\n{}\n{info}\n",
+            env!("CARGO_PKG_VERSION"),
+            time::OffsetDateTime::now_utc(),
+            rbu_win32::diagnostics::system_summary()
+        );
+        let paths = rbu_win32::diagnostics::write_failure_log(&report);
+        let log_path = paths
+            .first()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        rbu_win32::diagnostics::show_error_box(
+            "RBU",
+            &format!("توقف البرنامج بشكل غير متوقع.\n\n{info}\n\n{log_path}"),
+        );
+        previous(info);
+    }));
+}
+
 pub fn run() -> eframe::Result {
     init_tracing();
     let restore = state::restart::restore_path_from_args(std::env::args_os().skip(1))
