@@ -1,0 +1,99 @@
+name: Build (no Windows version gate)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RBU_VERSION: "0.7.0"
+
+jobs:
+  x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Runner OS
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          [Environment]::OSVersion.VersionString
+      - name: Build binaries
+        shell: pwsh
+        run: cargo build --release --target x86_64-pc-windows-msvc -p rbu-gui -p rbu-cli
+      - name: Portable zip
+        shell: pwsh
+        run: ./scripts/package.ps1 -Target x86_64-pc-windows-msvc -Version $env:RBU_VERSION -OutputDir dist
+      - name: Inno Setup 6.7.1
+        shell: pwsh
+        run: |
+          choco install innosetup --version=6.7.1 --allow-downgrade --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
+      - name: Installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1 -Target x86_64-pc-windows-msvc -SourceDir "target\x86_64-pc-windows-msvc\release" -OutputDir dist -Version $env:RBU_VERSION
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe','.zip' } | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\SHA256SUMS.txt'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content dist\SHA256SUMS.txt
+      - name: Install, run, screenshot
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          $setup = Get-ChildItem dist -Filter '*-x86_64-setup.exe' | Select-Object -First 1
+          "PROOF: setup $($setup.Name) $($setup.Length) bytes"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          "PROOF: installer exit code $($p.ExitCode)"
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\RBU'
+          $exe = Join-Path $dir 'rbu-gui.exe'
+          "PROOF: installed exe exists: $(Test-Path $exe)"
+          if (Test-Path $exe) { "PROOF: file version $((Get-Item $exe).VersionInfo.FileVersion)" }
+          $cli = Join-Path $dir 'rbu.exe'
+          if (Test-Path $cli) { "PROOF: cli version: $(& $cli --version)" }
+          if (Test-Path $exe) {
+            $g = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Seconds 20
+            $g.Refresh()
+            if ($g.HasExited) { "PROOF: rbu-gui exited early with $($g.ExitCode)" }
+            else {
+              "PROOF: rbu-gui running pid $($g.Id) title '$($g.MainWindowTitle)'"
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              $gr = [System.Drawing.Graphics]::FromImage($bmp)
+              $gr.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save((Join-Path (Get-Location) 'shots\rbu-running.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+              $gr.Dispose(); $bmp.Dispose()
+              Stop-Process -Id $g.Id -Force
+            }
+          }
+          $unins = Join-Path $dir 'unins000.exe'
+          if (Test-Path $unins) { Start-Process -FilePath $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait; "PROOF: uninstalled, folder still there: $(Test-Path $dir)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rbu-compat-x64
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+            shots/*.png
+      - name: Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:RBU_VERSION"
+          $files = Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe','.zip' -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object FullName
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { gh release upload $tag @files --clobber } else { gh release create $tag @files --title "RBU $env:RBU_VERSION (installs on older Windows)" --notes "Upstream RBU 0.7.0 with the installer's Windows 10 minimum removed (MinVersion 6.1sp1). Source: https://github.com/5wi5wi/RBU-Rust-Bulk-Uninstaller" }
