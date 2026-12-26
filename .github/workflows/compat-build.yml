@@ -55,7 +55,9 @@ jobs:
           foreach ($f in 'opengl32.dll','libgallium_wgl.dll','dxil.dll') {
             Copy-Item -LiteralPath (Join-Path 'mesa\x64' $f) -Destination (Join-Path 'dist\sw' $f)
           }
+          Copy-Item -LiteralPath 'assets\mesa-license.txt' -Destination 'dist\sw\LICENSE-Mesa.txt'
           Get-ChildItem dist\sw | ForEach-Object { 'PROOF: sw/' + $_.Name + ' ' + $_.Length + ' bytes' }
+          'PROOF: mesa archive sha256 ' + (Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLowerInvariant()
       - name: Installers
         shell: pwsh
         run: |

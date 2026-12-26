@@ -7,7 +7,6 @@
 use std::path::PathBuf;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
 use windows::Win32::System::LibraryLoader::SetDllDirectoryW;
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
@@ -58,7 +57,7 @@ pub fn show_error_box(title: &str, body: &str) {
     // SAFETY: both buffers are null terminated and stay alive for the call.
     unsafe {
         MessageBoxW(
-            HWND(std::ptr::null_mut()),
+            None,
             PCWSTR(body.as_ptr()),
             PCWSTR(title.as_ptr()),
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
